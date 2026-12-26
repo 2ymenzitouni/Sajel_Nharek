@@ -1,5 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { ChevronLeft, ChevronRight, X } from 'lucide-react-native';
+import { ChevronLeft, ChevronRight, Lightbulb, X } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -16,6 +16,8 @@ import {
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, { FadeIn } from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
+
+import { AppBottomNav } from '@/components/app-bottom-nav';
 
 type DayStatus = 'completed' | 'failed';
 type CalendarData = {
@@ -76,12 +78,14 @@ function getCalendarCells(year: number, month: number) {
   const firstDay = new Date(year, month, 1).getDay();
   const mondayOffset = (firstDay + 6) % 7;
   const daysInMonth = new Date(year, month + 1, 0).getDate();
+  const leadingCells = [
+    ...Array.from({ length: mondayOffset }, () => null),
+    ...Array.from({ length: daysInMonth }, (_, index) => index + 1),
+  ];
+  const trailingCellCount = (7 - (leadingCells.length % 7)) % 7;
   return {
     daysInMonth,
-    cells: [
-      ...Array.from({ length: mondayOffset }, () => null),
-      ...Array.from({ length: daysInMonth }, (_, index) => index + 1),
-    ],
+    cells: [...leadingCells, ...Array.from({ length: trailingCellCount }, () => null)],
   };
 }
 
@@ -315,6 +319,8 @@ export default function HomeScreen() {
         <Text style={styles.hint}>Tap a day to update it · Hold a day to add a note</Text>
       </ScrollView>
 
+      <AppBottomNav activePage="calendar" />
+
       <Modal
         animationType="fade"
         transparent
@@ -398,59 +404,72 @@ function CalendarGrid({
         ))}
       </View>
       <View style={styles.calendarGrid}>
-        {cells.map((day, index) => {
-          if (day === null) return <View key={`empty-${index}`} style={styles.dayCell} />;
-          const key = dateKey(year, month, day);
-          const status = calendarData.statuses[key];
-          const hasNote = Boolean(calendarData.notes[key]);
-          const isToday =
-            year === today.getFullYear() && month === today.getMonth() && day === today.getDate();
-          const gesture = Gesture.Exclusive(
-            Gesture.LongPress()
-              .minDuration(450)
-              .maxDistance(12)
-              .runOnJS(true)
-              .onEnd((_, success) => {
-                if (success) onDayLongPress(key);
-              }),
-            Gesture.Tap()
-              .maxDuration(250)
-              .runOnJS(true)
-              .onEnd((_, success) => {
-                if (success) onDayTap(key);
-              }),
-          );
-          return (
-            <GestureDetector key={key} gesture={gesture}>
-              <View
-                accessible
-                accessibilityRole="button"
-                accessibilityLabel={`${MONTHS[month]} ${day}, ${year}${status ? `, ${status}` : ', empty'}${hasNote ? ', has a note' : ''}`}
-                style={styles.dayCell}>
-                <View
-                  style={[
-                    styles.dayNumberWrap,
-                    isToday && styles.todayWrap,
-                    status === 'completed' && styles.completedDayWrap,
-                    status === 'failed' && styles.failedDayWrap,
-                  ]}>
-                  <Text
-                    style={[
-                      styles.dayNumber,
-                      isToday && styles.todayNumber,
-                      status === 'completed' && styles.completedDayNumber,
-                      status === 'failed' && styles.failedDayNumber,
-                    ]}>
-                    {day}
-                  </Text>
-                </View>
-                <View style={styles.dayMark}>
-                  {hasNote ? <View style={styles.noteDot} /> : null}
-                </View>
-              </View>
-            </GestureDetector>
-          );
-        })}
+        {Array.from({ length: cells.length / WEEKDAYS.length }, (_, weekIndex) => (
+          <View key={`week-${weekIndex}`} style={styles.calendarWeek}>
+            {cells
+              .slice(weekIndex * WEEKDAYS.length, (weekIndex + 1) * WEEKDAYS.length)
+              .map((day, dayIndex) => {
+                if (day === null) {
+                  return <View key={`empty-${weekIndex}-${dayIndex}`} style={styles.dayCell} />;
+                }
+                const key = dateKey(year, month, day);
+                const status = calendarData.statuses[key];
+                const hasNote = Boolean(calendarData.notes[key]);
+                const isToday =
+                  year === today.getFullYear() &&
+                  month === today.getMonth() &&
+                  day === today.getDate();
+                const gesture = Gesture.Exclusive(
+                  Gesture.LongPress()
+                    .minDuration(450)
+                    .maxDistance(12)
+                    .runOnJS(true)
+                    .onStart(() => onDayLongPress(key)),
+                  Gesture.Tap()
+                    .maxDuration(250)
+                    .runOnJS(true)
+                    .onEnd((_, success) => {
+                      if (success) onDayTap(key);
+                    }),
+                );
+                return (
+                  <GestureDetector key={key} gesture={gesture}>
+                    <View
+                      accessible
+                      accessibilityRole="button"
+                      accessibilityLabel={`${MONTHS[month]} ${day}, ${year}${status ? `, ${status}` : ', empty'}${hasNote ? ', has a note' : ''}`}
+                      style={[styles.dayCell, hasNote && styles.dayCellWithNote]}>
+                      <View
+                        style={[
+                          styles.dayNumberWrap,
+                          isToday && styles.todayWrap,
+                          status === 'completed' && styles.completedDayWrap,
+                          status === 'failed' && styles.failedDayWrap,
+                        ]}>
+                        {hasNote && (
+                          <View style={styles.dayNoteMarker}>
+                            <View style={[styles.dayNoteRay, styles.dayNoteRayTop]} />
+                            <View style={[styles.dayNoteRay, styles.dayNoteRayLeft]} />
+                            <View style={[styles.dayNoteRay, styles.dayNoteRayRight]} />
+                            <Lightbulb color="#FFE59A" fill="#F4C95D" size={16} />
+                          </View>
+                        )}
+                        <Text
+                          style={[
+                            styles.dayNumber,
+                            isToday && styles.todayNumber,
+                            status === 'completed' && styles.completedDayNumber,
+                            status === 'failed' && styles.failedDayNumber,
+                          ]}>
+                          {day}
+                        </Text>
+                      </View>
+                    </View>
+                  </GestureDetector>
+                );
+              })}
+          </View>
+        ))}
       </View>
     </Animated.View>
   );
@@ -492,7 +511,7 @@ const styles = StyleSheet.create({
     alignSelf: 'center',
     width: '100%',
     maxWidth: 520,
-    paddingHorizontal: 22,
+    paddingHorizontal: 14,
     paddingBottom: 28,
   },
   topBar: {
@@ -546,7 +565,7 @@ const styles = StyleSheet.create({
     borderColor: COLORS.border,
     borderWidth: 1,
     borderRadius: 18,
-    paddingHorizontal: 15,
+    paddingHorizontal: 12,
     paddingTop: 17,
     paddingBottom: 15,
   },
@@ -592,10 +611,11 @@ const styles = StyleSheet.create({
   },
   weekdays: {
     flexDirection: 'row',
+    gap: 5,
     marginBottom: 8,
   },
   weekday: {
-    width: `${100 / 7}%`,
+    flex: 1,
     color: COLORS.textMuted,
     textAlign: 'center',
     fontSize: 10,
@@ -603,14 +623,21 @@ const styles = StyleSheet.create({
     letterSpacing: 0.5,
   },
   calendarGrid: {
+    gap: 6,
+  },
+  calendarWeek: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
+    gap: 5,
   },
   dayCell: {
-    width: `${100 / 7}%`,
-    height: 60,
+    flex: 1,
+    height: 54,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  dayCellWithNote: {
+    zIndex: 1,
+    elevation: 1,
   },
   dayNumberWrap: {
     width: '100%',
@@ -619,6 +646,7 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
+    position: 'relative',
   },
   todayWrap: {
     backgroundColor: COLORS.surfaceRaised,
@@ -628,12 +656,10 @@ const styles = StyleSheet.create({
   completedDayWrap: {
     backgroundColor: COLORS.completedSurface,
     borderRadius: 12,
-    overflow: 'hidden',
   },
   failedDayWrap: {
     backgroundColor: COLORS.failedSurface,
     borderRadius: 12,
-    overflow: 'hidden',
   },
   dayNumber: {
     color: COLORS.text,
@@ -651,10 +677,36 @@ const styles = StyleSheet.create({
   todayNumber: {
     color: COLORS.accent,
   },
-  dayMark: {
-    height: 12,
+  dayNoteMarker: {
+    position: 'absolute',
+    top: -10,
+    right: -10,
+    width: 28,
+    height: 28,
     alignItems: 'center',
     justifyContent: 'center',
+    zIndex: 3,
+  },
+  dayNoteRay: {
+    position: 'absolute',
+    width: 2,
+    height: 4,
+    borderRadius: 1,
+    backgroundColor: '#FFE59A',
+  },
+  dayNoteRayTop: {
+    top: 0,
+    left: 13,
+  },
+  dayNoteRayLeft: {
+    top: 3,
+    left: 4,
+    transform: [{ rotate: '-45deg' }],
+  },
+  dayNoteRayRight: {
+    top: 3,
+    right: 4,
+    transform: [{ rotate: '45deg' }],
   },
   completedSwatch: {
     width: 8,
@@ -667,12 +719,6 @@ const styles = StyleSheet.create({
     height: 8,
     borderRadius: 2,
     backgroundColor: COLORS.failedSurface,
-  },
-  noteDot: {
-    width: 4,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: COLORS.accent,
   },
   legend: {
     borderTopColor: COLORS.border,
