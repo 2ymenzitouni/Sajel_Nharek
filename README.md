@@ -1,22 +1,71 @@
 # Sajel Nharek
 
-A quiet, offline-first daily calendar built with React Native and Expo.
+Sajel Nharek is a dark-mode, offline-first personal tracker for daily notes, strength training, and nutrition. It is built with React Native and Expo and runs on Android, iOS, and the web.
 
-## Features
+## What the app does
 
-- Move between months and years with the calendar arrows.
-- Tap a date to cycle between empty, completed, and failed.
-- Long-press a date to create or edit its personal note.
-- Review monthly totals and completion percentage.
-- Calendar statuses and notes are stored locally on the device.
-- Track muscle groups, exercises, sets, and weights on the workout page. Workout data is stored locally, and each exercise's green + button adds 2.5 kg.
-- Log weigh-ins and view a weight trend chart, then set a weekly carbohydrate goal and track daily food entries with carb and optional calorie totals on the nutrition page. Nutrition data is stored locally.
+### Calendar
+
+- Browse months and years and see each month laid out Monday through Sunday.
+- Tap a day to cycle its status between empty, completed, and failed.
+- Long-press a day to open its note editor.
+- Review monthly completion totals and percentage.
+
+### Workout
+
+- Organize exercises under built-in or custom muscle groups.
+- Add, edit, and delete exercises; track exercise notes, reps, and working weight.
+- Tap an exercise or set to open the full exercise editor.
+- Use the weight controls to adjust weight by 2.5 kg, or by 4 kg for the configured muscle groups and exercises.
+- Long-press and drag an exercise to reorder it within its muscle group.
+
+### Nutrition
+
+- Log weigh-ins and view a graph of the latest seven entries. Delete weigh-ins from the history.
+- Add food entries for today with a name, carbs in grams, and optional calories. Empty calorie values are excluded from the calorie total.
+- See today's carb and calorie totals and the current week's carb total.
+- Set a weekly carb goal for Monday through Sunday. Tap the centered green goal value to edit it and see whether the weekly total has reached it.
+- Delete today's food entries; totals update when an entry is removed.
+
+## Data and privacy
+
+The calendar, workout, and nutrition screens store their data locally on the device with AsyncStorage. The project does not configure user accounts or cloud synchronization, so saved entries are not shared between devices automatically.
+
+## Project structure
+
+```text
+src/
+  app/
+    _layout.tsx       Expo Router stack and app-wide providers
+    index.tsx         Calendar and day-note screen (/)
+    workout.tsx       Exercise tracking screen (/workout)
+    nutrition.tsx     Weight and food tracking screen (/nutrition)
+    explore.tsx       Expo starter/demo screen
+  components/
+    app-bottom-nav.tsx Shared Calendar, Workout, and Nutrition navigation
+assets/
+  images/             App and platform icons
+app.json              Expo app configuration
+eas.json              EAS Build profiles
+```
+
+Each main screen owns its data model and local storage key. The root layout sets up Expo Router, the status bar, and gesture handling; the shared bottom navigation links the three main screens.
 
 ## Run the app
+
+Install dependencies and start Expo:
 
 ```bash
 npm install
 npx expo start
 ```
 
-Open the project in Expo Go, an iOS simulator, or an Android emulator.
+Scan the QR code with Expo Go to open the app on a phone. Press `w` in the Expo terminal to run the web version, or use `npm run android` / `npm run ios` with the corresponding development environment installed.
+
+## Build
+
+Android and iOS cloud builds are configured in `eas.json`. For example, to create the production Android build:
+
+```bash
+npx eas build --platform android --profile production
+```
