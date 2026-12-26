@@ -10,7 +10,7 @@ A quiet, offline-first daily calendar built with React Native and Expo.
 - Review monthly totals and completion percentage.
 - Calendar statuses and notes are stored locally on the device.
 - Track muscle groups, exercises, sets, and weights on the workout page. Workout data is stored locally, and each exercise's green + button adds 2.5 kg.
-- Log weigh-ins and view a weight trend chart, then set a daily carbohydrate goal and record daily carbs on the nutrition page. Nutrition data is stored locally.
+- Log weigh-ins and view a weight trend chart, then set a weekly carbohydrate goal and track daily food entries with carb and optional calorie totals on the nutrition page. Nutrition data is stored locally.
 
 ## Run the app
 
