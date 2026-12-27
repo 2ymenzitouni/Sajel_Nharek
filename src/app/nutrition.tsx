@@ -1,10 +1,13 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { Apple, Check, Plus, Scale, Trash2 } from 'lucide-react-native';
+import { Apple, Check, Plus, Scale, Trash2, X } from 'lucide-react-native';
 import { Fragment, useEffect, useRef, useState } from 'react';
 import {
   Alert,
   ActivityIndicator,
+  KeyboardAvoidingView,
+  Modal,
   Pressable,
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -30,20 +33,25 @@ type FoodLogEntry = {
   calories: number | null;
 };
 
+type SavedFood = FoodLogEntry;
+
 type NutritionData = {
   weights: WeightEntry[];
-  weeklyCarbGoalGrams: number | null;
+  dailyCarbGoalGrams: number | null;
+  weeklyCarbGoalGrams?: number | null;
   carbGoalGrams?: number | null;
   dailyCarbsGrams: Record<string, number>;
   foodLogs?: Record<string, FoodLogEntry[]>;
+  savedFoods?: SavedFood[];
 };
 
 const STORAGE_KEY = '@sajel/nutrition-v1';
 const EMPTY_DATA: NutritionData = {
   weights: [],
-  weeklyCarbGoalGrams: null,
+  dailyCarbGoalGrams: null,
   dailyCarbsGrams: {},
   foodLogs: {},
+  savedFoods: [],
 };
 const COLORS = {
   background: '#08090B',
@@ -56,12 +64,28 @@ const COLORS = {
   green: '#79C99A',
   red: '#E17C7C',
   yellow: '#F2C94C',
+  blue: '#64B5F6',
 };
 const GRAPH_WIDTH = 340;
 const GRAPH_HEIGHT = 184;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function isFoodEntry(value: unknown): value is FoodLogEntry {
+  return (
+    isRecord(value) &&
+    typeof value.id === 'string' &&
+    typeof value.name === 'string' &&
+    typeof value.carbsGrams === 'number' &&
+    Number.isFinite(value.carbsGrams) &&
+    value.carbsGrams >= 0 &&
+    (value.calories === null ||
+      (typeof value.calories === 'number' &&
+        Number.isFinite(value.calories) &&
+        value.calories >= 0))
+  );
 }
 
 function isNutritionData(value: unknown): value is NutritionData {
@@ -78,6 +102,11 @@ function isNutritionData(value: unknown): value is NutritionData {
         Number.isFinite(entry.kg) &&
         entry.kg > 0,
     ) &&
+    (value.dailyCarbGoalGrams === undefined ||
+      value.dailyCarbGoalGrams === null ||
+      (typeof value.dailyCarbGoalGrams === 'number' &&
+        Number.isFinite(value.dailyCarbGoalGrams) &&
+        value.dailyCarbGoalGrams > 0)) &&
     (value.weeklyCarbGoalGrams === undefined ||
       value.weeklyCarbGoalGrams === null ||
       (typeof value.weeklyCarbGoalGrams === 'number' &&
@@ -95,22 +124,10 @@ function isNutritionData(value: unknown): value is NutritionData {
     (value.foodLogs === undefined ||
       (isRecord(value.foodLogs) &&
         Object.values(value.foodLogs).every(
-          (entries) =>
-            Array.isArray(entries) &&
-            entries.every(
-              (entry) =>
-                isRecord(entry) &&
-                typeof entry.id === 'string' &&
-                typeof entry.name === 'string' &&
-                typeof entry.carbsGrams === 'number' &&
-                Number.isFinite(entry.carbsGrams) &&
-                entry.carbsGrams >= 0 &&
-                (entry.calories === null ||
-                  (typeof entry.calories === 'number' &&
-                    Number.isFinite(entry.calories) &&
-                    entry.calories >= 0)),
-            ),
-        )))
+          (entries) => Array.isArray(entries) && entries.every(isFoodEntry),
+        ))) &&
+    (value.savedFoods === undefined ||
+      (Array.isArray(value.savedFoods) && value.savedFoods.every(isFoodEntry)))
   );
 }
 
@@ -183,31 +200,21 @@ async function readNutrition(): Promise<NutritionData> {
       ];
     }
   }
-  const weeklyCarbGoalGrams =
-    parsed.weeklyCarbGoalGrams !== undefined
-      ? parsed.weeklyCarbGoalGrams
-      : parsed.carbGoalGrams === null || parsed.carbGoalGrams === undefined
-        ? null
-        : parsed.carbGoalGrams * 7;
+  const dailyCarbGoalGrams =
+    parsed.dailyCarbGoalGrams !== undefined
+      ? parsed.dailyCarbGoalGrams
+      : parsed.weeklyCarbGoalGrams !== null && parsed.weeklyCarbGoalGrams !== undefined
+        ? Number((parsed.weeklyCarbGoalGrams / 7).toFixed(1))
+        : parsed.carbGoalGrams ?? null;
   return {
     ...parsed,
-    weeklyCarbGoalGrams,
+    dailyCarbGoalGrams,
+    weeklyCarbGoalGrams: null,
     carbGoalGrams: null,
     dailyCarbsGrams: {},
     foodLogs,
+    savedFoods: parsed.savedFoods ?? [],
   };
-}
-
-function getWeekDateKeys(date = new Date()) {
-  const monday = new Date(date.getFullYear(), date.getMonth(), date.getDate());
-  monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
-  return Array.from({ length: 7 }, (_, index) => {
-    const weekDay = new Date(monday);
-    weekDay.setDate(monday.getDate() + index);
-    return `${weekDay.getFullYear()}-${String(weekDay.getMonth() + 1).padStart(2, '0')}-${String(
-      weekDay.getDate(),
-    ).padStart(2, '0')}`;
-  });
 }
 
 function getGraphPoints(entries: WeightEntry[]) {
@@ -240,13 +247,18 @@ export default function NutritionScreen() {
   const [storageError, setStorageError] = useState<string | null>(null);
   const [weightDraft, setWeightDraft] = useState('');
   const [goalDraft, setGoalDraft] = useState('');
-  const [isEditingWeeklyGoal, setIsEditingWeeklyGoal] = useState(false);
+  const [isEditingDailyGoal, setIsEditingDailyGoal] = useState(false);
   const [foodNameDraft, setFoodNameDraft] = useState('');
   const [foodCarbsDraft, setFoodCarbsDraft] = useState('');
   const [foodCaloriesDraft, setFoodCaloriesDraft] = useState('');
+  const [editingFood, setEditingFood] = useState<FoodLogEntry | null>(null);
+  const [editFoodNameDraft, setEditFoodNameDraft] = useState('');
+  const [editFoodCarbsDraft, setEditFoodCarbsDraft] = useState('');
+  const [editFoodCaloriesDraft, setEditFoodCaloriesDraft] = useState('');
+  const [editFoodError, setEditFoodError] = useState<string | null>(null);
   const [weightError, setWeightError] = useState<string | null>(null);
   const [carbError, setCarbError] = useState<string | null>(null);
-  const [weeklyGoalError, setWeeklyGoalError] = useState<string | null>(null);
+  const [dailyGoalError, setDailyGoalError] = useState<string | null>(null);
   const todayKey = getTodayKey();
 
   useEffect(() => {
@@ -257,7 +269,7 @@ export default function NutritionScreen() {
         dataRef.current = loaded;
         setNutrition(loaded);
         setGoalDraft(
-          loaded.weeklyCarbGoalGrams === null ? '' : String(loaded.weeklyCarbGoalGrams),
+          loaded.dailyCarbGoalGrams === null ? '' : String(loaded.dailyCarbGoalGrams),
         );
       })
       .catch((error: unknown) => {
@@ -307,15 +319,15 @@ export default function NutritionScreen() {
     setWeightError(null);
   };
 
-  const saveWeeklyCarbGoal = () => {
+  const saveDailyCarbGoal = () => {
     const goal = parseNumber(goalDraft);
     if (goal === null || goal <= 0) {
-      setWeeklyGoalError('Enter a weekly carb goal greater than zero.');
+      setDailyGoalError('Enter a daily carb goal greater than zero.');
       return;
     }
-    saveNutrition({ ...dataRef.current, weeklyCarbGoalGrams: goal });
-    setWeeklyGoalError(null);
-    setIsEditingWeeklyGoal(false);
+    saveNutrition({ ...dataRef.current, dailyCarbGoalGrams: goal });
+    setDailyGoalError(null);
+    setIsEditingDailyGoal(false);
   };
 
   const confirmDeleteWeight = (entry: WeightEntry) => {
@@ -352,9 +364,14 @@ export default function NutritionScreen() {
     ]);
   };
 
-  const addFoodToLog = () => {
+  const saveFoodPreset = () => {
+    const name = foodNameDraft.trim();
     const carbsGrams = parseNumber(foodCarbsDraft);
     const calories = foodCaloriesDraft.trim() ? parseNumber(foodCaloriesDraft) : null;
+    if (!name) {
+      setCarbError('Enter a food name to save it as a quick-add button.');
+      return;
+    }
     if (carbsGrams === null || carbsGrams < 0) {
       setCarbError('Enter carbs as zero or more grams.');
       return;
@@ -364,6 +381,31 @@ export default function NutritionScreen() {
       return;
     }
 
+    const savedFoods = dataRef.current.savedFoods ?? [];
+    const existingFood = savedFoods.find(
+      (food) => food.name.trim().toLowerCase() === name.toLowerCase(),
+    );
+    const food: SavedFood = {
+      id: existingFood?.id ?? createEntryId(),
+      name,
+      carbsGrams,
+      calories,
+    };
+    saveNutrition({
+      ...dataRef.current,
+      savedFoods: existingFood
+        ? savedFoods.map((savedFood) =>
+            savedFood.id === existingFood.id ? food : savedFood,
+          )
+        : [...savedFoods, food],
+    });
+    setFoodNameDraft('');
+    setFoodCarbsDraft('');
+    setFoodCaloriesDraft('');
+    setCarbError(null);
+  };
+
+  const addSavedFoodToLog = (food: SavedFood) => {
     const todayEntries = dataRef.current.foodLogs?.[todayKey] ?? [];
     saveNutrition({
       ...dataRef.current,
@@ -373,17 +415,56 @@ export default function NutritionScreen() {
           ...todayEntries,
           {
             id: createEntryId(),
-            name: foodNameDraft.trim() || 'Quick entry',
-            carbsGrams,
-            calories,
+            name: food.name,
+            carbsGrams: food.carbsGrams,
+            calories: food.calories,
           },
         ],
       },
     });
-    setFoodNameDraft('');
-    setFoodCarbsDraft('');
-    setFoodCaloriesDraft('');
-    setCarbError(null);
+  };
+
+  const openFoodEditor = (entry: FoodLogEntry) => {
+    setEditingFood(entry);
+    setEditFoodNameDraft(entry.name);
+    setEditFoodCarbsDraft(String(entry.carbsGrams));
+    setEditFoodCaloriesDraft(entry.calories === null ? '' : String(entry.calories));
+    setEditFoodError(null);
+  };
+
+  const closeFoodEditor = () => {
+    setEditingFood(null);
+    setEditFoodError(null);
+  };
+
+  const saveFoodEdit = () => {
+    if (!editingFood) return;
+    const name = editFoodNameDraft.trim();
+    const carbsGrams = parseNumber(editFoodCarbsDraft);
+    const calories = editFoodCaloriesDraft.trim()
+      ? parseNumber(editFoodCaloriesDraft)
+      : null;
+    if (!name) {
+      setEditFoodError('Enter a food name.');
+      return;
+    }
+    if (carbsGrams === null || carbsGrams < 0) {
+      setEditFoodError('Enter carbs as zero or more grams.');
+      return;
+    }
+    if (editFoodCaloriesDraft.trim() && (calories === null || calories < 0)) {
+      setEditFoodError('Calories must be a number greater than or equal to zero.');
+      return;
+    }
+
+    const foodLogs = { ...(dataRef.current.foodLogs ?? {}) };
+    foodLogs[todayKey] = (foodLogs[todayKey] ?? []).map((entry) =>
+      entry.id === editingFood.id
+        ? { ...entry, name, carbsGrams, calories }
+        : entry,
+    );
+    saveNutrition({ ...dataRef.current, foodLogs });
+    closeFoodEditor();
   };
 
   if (isLoading || loadError) {
@@ -404,9 +485,9 @@ export default function NutritionScreen() {
                       dataRef.current = loaded;
                       setNutrition(loaded);
                       setGoalDraft(
-                        loaded.weeklyCarbGoalGrams === null
+                        loaded.dailyCarbGoalGrams === null
                           ? ''
-                          : String(loaded.weeklyCarbGoalGrams),
+                          : String(loaded.dailyCarbGoalGrams),
                       );
                     })
                     .catch((error: unknown) => {
@@ -439,16 +520,22 @@ export default function NutritionScreen() {
       .reduce((total, entry) => total + (entry.calories ?? 0), 0)
       .toFixed(1),
   );
-  const weekDateKeys = getWeekDateKeys();
-  const weeklyCarbs = Number(
-    weekDateKeys
-      .flatMap((date) => nutrition.foodLogs?.[date] ?? [])
-      .reduce((total, entry) => total + entry.carbsGrams, 0)
-      .toFixed(1),
-  );
-  const weeklyGoalReached =
-    nutrition.weeklyCarbGoalGrams !== null &&
-    weeklyCarbs >= nutrition.weeklyCarbGoalGrams;
+  const dailyCarbTotal = todayCarbs ?? 0;
+  const dailyGoalReached =
+    nutrition.dailyCarbGoalGrams !== null &&
+    todayCarbs !== undefined &&
+    todayCarbs >= nutrition.dailyCarbGoalGrams;
+  const dailyGoalExceeded =
+    nutrition.dailyCarbGoalGrams !== null &&
+    todayCarbs !== undefined &&
+    todayCarbs > nutrition.dailyCarbGoalGrams;
+  const carbProgressColor =
+    nutrition.dailyCarbGoalGrams === null ||
+    dailyCarbTotal < nutrition.dailyCarbGoalGrams
+      ? COLORS.yellow
+      : dailyGoalExceeded
+        ? COLORS.blue
+        : COLORS.green;
   const recentWeights = [...nutrition.weights].reverse();
   const graph = getGraphPoints(nutrition.weights);
   const latestWeight = nutrition.weights[nutrition.weights.length - 1];
@@ -629,25 +716,25 @@ export default function NutritionScreen() {
             Add foods as you eat them. Daily carbs and entered calories are totaled automatically.
           </Text>
 
-          <View style={styles.weeklyGoalPanel}>
-            {isEditingWeeklyGoal ? (
+          <View style={styles.dailyGoalPanel}>
+            {isEditingDailyGoal ? (
               <>
                 <TextInput
-                  accessibilityLabel="Weekly carbohydrates goal in grams"
+                  accessibilityLabel="Daily carbohydrates goal in grams"
                   autoFocus
                   keyboardType="decimal-pad"
                   onChangeText={setGoalDraft}
-                  onSubmitEditing={saveWeeklyCarbGoal}
-                  placeholder="Weekly carbs in grams"
+                  onSubmitEditing={saveDailyCarbGoal}
+                  placeholder="Daily carbs in grams"
                   placeholderTextColor={COLORS.textMuted}
                   returnKeyType="done"
-                  style={[styles.input, styles.weeklyGoalInput]}
+                  style={[styles.input, styles.dailyGoalInput]}
                   value={goalDraft}
                 />
                 <View style={styles.goalActions}>
                   <Pressable
-                    accessibilityLabel="Save weekly carb goal"
-                    onPress={saveWeeklyCarbGoal}
+                    accessibilityLabel="Save daily carb goal"
+                    onPress={saveDailyCarbGoal}
                     style={({ pressed }) => [
                       styles.secondaryButton,
                       pressed && styles.pressed,
@@ -655,15 +742,15 @@ export default function NutritionScreen() {
                     <Text style={styles.secondaryButtonText}>Save goal</Text>
                   </Pressable>
                   <Pressable
-                    accessibilityLabel="Cancel weekly goal edit"
+                    accessibilityLabel="Cancel daily goal edit"
                     onPress={() => {
                       setGoalDraft(
-                        nutrition.weeklyCarbGoalGrams === null
+                        nutrition.dailyCarbGoalGrams === null
                           ? ''
-                          : String(nutrition.weeklyCarbGoalGrams),
+                          : String(nutrition.dailyCarbGoalGrams),
                       );
-                      setWeeklyGoalError(null);
-                      setIsEditingWeeklyGoal(false);
+                      setDailyGoalError(null);
+                      setIsEditingDailyGoal(false);
                     }}
                     style={({ pressed }) => [
                       styles.cancelGoalButton,
@@ -675,43 +762,43 @@ export default function NutritionScreen() {
               </>
             ) : (
               <Pressable
-                accessibilityLabel="Edit weekly carbohydrate goal"
+                accessibilityLabel="Edit daily carbohydrate goal"
                 accessibilityRole="button"
                 onPress={() => {
                   setGoalDraft(
-                    nutrition.weeklyCarbGoalGrams === null
+                    nutrition.dailyCarbGoalGrams === null
                       ? ''
-                      : String(nutrition.weeklyCarbGoalGrams),
+                      : String(nutrition.dailyCarbGoalGrams),
                   );
-                  setWeeklyGoalError(null);
-                  setIsEditingWeeklyGoal(true);
+                  setDailyGoalError(null);
+                  setIsEditingDailyGoal(true);
                 }}
                 style={({ pressed }) => [
-                  styles.weeklyGoalButton,
+                  styles.dailyGoalButton,
                   pressed && styles.pressed,
                 ]}>
-                <Text style={styles.weeklyGoalAmount}>
-                  {nutrition.weeklyCarbGoalGrams === null
-                    ? 'Set weekly carb goal'
-                    : `${formatAmount(nutrition.weeklyCarbGoalGrams)} g`}
+                <Text style={styles.dailyGoalAmount}>
+                  {nutrition.dailyCarbGoalGrams === null
+                    ? 'Set daily carb goal'
+                    : `${formatAmount(nutrition.dailyCarbGoalGrams)} g`}
                 </Text>
-                <Text style={styles.weeklyGoalCaption}>
-                  {nutrition.weeklyCarbGoalGrams === null
+                <Text style={styles.dailyGoalCaption}>
+                  {nutrition.dailyCarbGoalGrams === null
                     ? 'TAP TO SET'
-                    : 'WEEKLY CARB GOAL · TAP TO EDIT'}
+                    : 'DAILY CARB GOAL · TAP TO EDIT'}
                 </Text>
               </Pressable>
             )}
-            {!!weeklyGoalError && (
-              <Text style={styles.formError}>{weeklyGoalError}</Text>
+            {!!dailyGoalError && (
+              <Text style={styles.formError}>{dailyGoalError}</Text>
             )}
-            <View style={styles.weekProgressRow}>
-              <Text style={styles.weekProgressLabel}>This week</Text>
-              <Text style={styles.weekProgressValue}>
-                {formatAmount(weeklyCarbs)} g
-                {nutrition.weeklyCarbGoalGrams === null
+            <View style={styles.dayProgressRow}>
+              <Text style={styles.dayProgressLabel}>Today</Text>
+              <Text style={[styles.dayProgressValue, { color: carbProgressColor }]}>
+                {formatAmount(dailyCarbTotal)} g
+                {nutrition.dailyCarbGoalGrams === null
                   ? ''
-                  : ` / ${formatAmount(nutrition.weeklyCarbGoalGrams)} g`}
+                  : ` / ${formatAmount(nutrition.dailyCarbGoalGrams)} g`}
               </Text>
             </View>
           </View>
@@ -719,7 +806,7 @@ export default function NutritionScreen() {
           <View style={styles.dailyTotals}>
             <Text style={styles.dailyTotalsTitle}>Today’s total</Text>
             <View style={styles.dailyTotalsRow}>
-              <Text style={styles.dailyTotalCarbs}>
+              <Text style={[styles.dailyTotalCarbs, { color: carbProgressColor }]}>
                 {formatAmount(todayCarbs ?? 0)} g carbs
               </Text>
               <Text style={styles.dailyTotalCalories}>
@@ -731,27 +818,32 @@ export default function NutritionScreen() {
           <View
             style={[
               styles.goalStatus,
-              weeklyGoalReached && styles.goalStatusReached,
+              dailyGoalReached && styles.goalStatusReached,
             ]}>
-            {weeklyGoalReached ? (
-              <Check color={COLORS.green} size={18} />
+            {dailyGoalReached ? (
+              <Check color={dailyGoalExceeded ? COLORS.blue : COLORS.green} size={18} />
             ) : (
               <View style={styles.statusDot} />
             )}
             <Text
               style={[
                 styles.goalStatusText,
-                weeklyGoalReached && styles.goalReachedText,
+                dailyGoalReached && styles.goalReachedText,
+                dailyGoalExceeded && { color: COLORS.blue },
               ]}>
-              {nutrition.weeklyCarbGoalGrams === null
-                ? 'Tap the green text above to set your weekly carb goal.'
-                : weeklyGoalReached
-                  ? `Weekly goal reached: ${formatAmount(weeklyCarbs)} / ${formatAmount(
-                      nutrition.weeklyCarbGoalGrams,
+              {nutrition.dailyCarbGoalGrams === null
+                ? 'Tap the green text above to set your daily carb goal.'
+                : dailyGoalExceeded
+                  ? `Daily goal exceeded: ${formatAmount(dailyCarbTotal)} / ${formatAmount(
+                      nutrition.dailyCarbGoalGrams,
                     )} g`
-                  : `${formatAmount(weeklyCarbs)} / ${formatAmount(
-                      nutrition.weeklyCarbGoalGrams,
-                    )} g this week`}
+                  : dailyGoalReached
+                  ? `Daily goal reached: ${formatAmount(dailyCarbTotal)} / ${formatAmount(
+                      nutrition.dailyCarbGoalGrams,
+                    )} g`
+                  : `${formatAmount(dailyCarbTotal)} / ${formatAmount(
+                      nutrition.dailyCarbGoalGrams,
+                    )} g today`}
             </Text>
           </View>
 
@@ -760,7 +852,7 @@ export default function NutritionScreen() {
             accessibilityLabel="Food name"
             autoCapitalize="words"
             onChangeText={setFoodNameDraft}
-            placeholder="Food name (optional)"
+            placeholder="Food name"
             placeholderTextColor={COLORS.textMuted}
             style={styles.input}
             value={foodNameDraft}
@@ -770,7 +862,7 @@ export default function NutritionScreen() {
               accessibilityLabel="Carbohydrates in grams"
               keyboardType="decimal-pad"
               onChangeText={setFoodCarbsDraft}
-              onSubmitEditing={addFoodToLog}
+              onSubmitEditing={saveFoodPreset}
               placeholder="Carbs (g)"
               placeholderTextColor={COLORS.textMuted}
               returnKeyType="done"
@@ -781,7 +873,7 @@ export default function NutritionScreen() {
               accessibilityLabel="Calories"
               keyboardType="decimal-pad"
               onChangeText={setFoodCaloriesDraft}
-              onSubmitEditing={addFoodToLog}
+              onSubmitEditing={saveFoodPreset}
               placeholder="Calories (optional)"
               placeholderTextColor={COLORS.textMuted}
               returnKeyType="done"
@@ -790,23 +882,83 @@ export default function NutritionScreen() {
             />
           </View>
           <Pressable
-            accessibilityLabel="Add food to today's log"
-            onPress={addFoodToLog}
+            accessibilityLabel="Save food as a quick-add button"
+            onPress={saveFoodPreset}
             style={({ pressed }) => [
               styles.addFoodButton,
               pressed && styles.pressed,
             ]}>
             <Plus color="#FFFFFF" size={17} />
-            <Text style={styles.primaryButtonText}>Add to log</Text>
+            <Text style={styles.primaryButtonText}>Save food</Text>
           </Pressable>
           {!!carbError && <Text style={styles.formError}>{carbError}</Text>}
+
+          <View style={styles.quickAddSection}>
+            <View style={styles.quickAddHeader}>
+              <View style={styles.quickAddHeading}>
+                <Text style={styles.sectionTitle}>Quick add</Text>
+                <Text style={styles.quickAddSubtitle}>
+                  Tap a saved food to log it again
+                </Text>
+              </View>
+              <View style={styles.foodCountBadge}>
+                <Text style={styles.foodCountText}>
+                  {(nutrition.savedFoods ?? []).length}
+                </Text>
+              </View>
+            </View>
+            {(nutrition.savedFoods ?? []).length ? (
+              <View style={styles.foodPresetList}>
+                {(nutrition.savedFoods ?? []).map((food) => (
+                  <Pressable
+                    key={food.id}
+                    accessibilityLabel={`Add ${food.name} to today's log`}
+                    onPress={() => addSavedFoodToLog(food)}
+                    style={({ pressed }) => [
+                      styles.foodPresetButton,
+                      pressed && styles.foodPresetPressed,
+                    ]}>
+                    <View style={styles.foodPresetTopRow}>
+                      <View style={styles.foodPresetIcon}>
+                        <Apple color={COLORS.green} size={16} />
+                      </View>
+                      <View style={styles.foodPresetPlus}>
+                        <Plus color="#FFFFFF" size={15} strokeWidth={2.5} />
+                      </View>
+                    </View>
+                    <Text numberOfLines={1} style={styles.foodPresetName}>
+                      {food.name}
+                    </Text>
+                    <View style={styles.foodPresetMacros}>
+                      <Text style={styles.foodPresetCarbs}>
+                        {formatAmount(food.carbsGrams)} g carbs
+                      </Text>
+                      {food.calories !== null && (
+                        <Text style={styles.foodPresetCalories}>
+                          {formatAmount(food.calories)} kcal
+                        </Text>
+                      )}
+                    </View>
+                  </Pressable>
+                ))}
+              </View>
+            ) : (
+              <Text style={styles.emptyFoodHint}>
+                Save a food above to make a quick-add button.
+              </Text>
+            )}
+          </View>
 
           {todayEntries.length > 0 && (
             <View style={styles.foodList}>
               <Text style={styles.sectionTitle}>Today’s entries</Text>
               {todayEntries.map((entry) => (
                 <View key={entry.id} style={styles.foodLogRow}>
-                  <View style={styles.foodLogInfo}>
+                  <Pressable
+                    accessibilityLabel={`Edit ${entry.name} in today's food log`}
+                    accessibilityRole="button"
+                    onPress={() => openFoodEditor(entry)}
+                    style={styles.foodLogInfo}>
                     <Text style={styles.foodName}>{entry.name}</Text>
                     <Text style={styles.foodDetails}>
                       {formatAmount(entry.carbsGrams)} g carbs
@@ -814,7 +966,7 @@ export default function NutritionScreen() {
                         ? ''
                         : ` · ${formatAmount(entry.calories)} kcal`}
                     </Text>
-                  </View>
+                  </Pressable>
                   <Pressable
                     accessibilityLabel={`Delete ${entry.name} from today's food log`}
                     hitSlop={8}
@@ -831,6 +983,84 @@ export default function NutritionScreen() {
           )}
         </View>
       </ScrollView>
+
+      <Modal
+        animationType="fade"
+        transparent
+        visible={editingFood !== null}
+        onRequestClose={closeFoodEditor}>
+        <KeyboardAvoidingView
+          style={styles.modalBackdrop}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+          <Pressable
+            accessibilityLabel="Close food editor"
+            accessibilityRole="button"
+            onPress={closeFoodEditor}
+            style={StyleSheet.absoluteFill}
+          />
+          <View style={styles.foodEditCard}>
+            <View style={styles.foodEditHeader}>
+              <Text style={styles.foodEditTitle}>Edit food entry</Text>
+              <Pressable
+                accessibilityLabel="Close food editor"
+                onPress={closeFoodEditor}
+                style={styles.closeFoodEditorButton}>
+                <X color={COLORS.textMuted} size={18} />
+              </Pressable>
+            </View>
+            <Text style={styles.editFieldLabel}>Food name</Text>
+            <TextInput
+              autoFocus
+              onChangeText={setEditFoodNameDraft}
+              placeholder="Food name"
+              placeholderTextColor={COLORS.textMuted}
+              style={styles.input}
+              value={editFoodNameDraft}
+            />
+            <View style={styles.editNutritionRow}>
+              <View style={styles.editNutritionField}>
+                <Text style={styles.editFieldLabel}>Carbs (g)</Text>
+                <TextInput
+                  keyboardType="decimal-pad"
+                  onChangeText={setEditFoodCarbsDraft}
+                  placeholder="Carbs"
+                  placeholderTextColor={COLORS.textMuted}
+                  style={styles.input}
+                  value={editFoodCarbsDraft}
+                />
+              </View>
+              <View style={styles.editNutritionField}>
+                <Text style={styles.editFieldLabel}>Calories (optional)</Text>
+                <TextInput
+                  keyboardType="decimal-pad"
+                  onChangeText={setEditFoodCaloriesDraft}
+                  placeholder="Calories"
+                  placeholderTextColor={COLORS.textMuted}
+                  style={styles.input}
+                  value={editFoodCaloriesDraft}
+                />
+              </View>
+            </View>
+            {!!editFoodError && <Text style={styles.formError}>{editFoodError}</Text>}
+            <View style={styles.foodEditActions}>
+              <Pressable
+                onPress={closeFoodEditor}
+                style={styles.cancelGoalButton}>
+                <Text style={styles.cancelGoalText}>Cancel</Text>
+              </Pressable>
+              <Pressable
+                accessibilityLabel="Save food entry changes"
+                onPress={saveFoodEdit}
+                style={({ pressed }) => [
+                  styles.secondaryButton,
+                  pressed && styles.pressed,
+                ]}>
+                <Text style={styles.secondaryButtonText}>Save changes</Text>
+              </Pressable>
+            </View>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
 
       <AppBottomNav activePage="nutrition" />
     </SafeAreaView>
@@ -971,24 +1201,24 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '600',
   },
-  weeklyGoalPanel: {
+  dailyGoalPanel: {
     padding: 12,
     marginTop: 2,
     borderRadius: 11,
     backgroundColor: COLORS.surfaceRaised,
   },
-  weeklyGoalButton: {
+  dailyGoalButton: {
     minHeight: 65,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  weeklyGoalAmount: {
+  dailyGoalAmount: {
     color: COLORS.green,
     fontSize: 22,
     fontWeight: '700',
     textAlign: 'center',
   },
-  weeklyGoalCaption: {
+  dailyGoalCaption: {
     color: COLORS.textMuted,
     fontSize: 9,
     fontWeight: '600',
@@ -996,7 +1226,7 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     marginTop: 5,
   },
-  weeklyGoalInput: {
+  dailyGoalInput: {
     textAlign: 'center',
   },
   goalActions: {
@@ -1016,7 +1246,7 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '600',
   },
-  weekProgressRow: {
+  dayProgressRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
@@ -1025,11 +1255,11 @@ const styles = StyleSheet.create({
     borderTopWidth: 1,
     borderTopColor: COLORS.border,
   },
-  weekProgressLabel: {
+  dayProgressLabel: {
     color: COLORS.textMuted,
     fontSize: 10,
   },
-  weekProgressValue: {
+  dayProgressValue: {
     color: COLORS.text,
     fontSize: 11,
     fontWeight: '600',
@@ -1085,6 +1315,116 @@ const styles = StyleSheet.create({
     borderTopWidth: 1,
     borderTopColor: COLORS.border,
   },
+  quickAddSection: {
+    gap: 10,
+    paddingTop: 16,
+    marginTop: 15,
+    borderTopWidth: 1,
+    borderTopColor: COLORS.border,
+  },
+  quickAddHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+    marginBottom: 2,
+  },
+  quickAddHeading: {
+    flex: 1,
+    gap: 3,
+  },
+  quickAddSubtitle: {
+    color: COLORS.textMuted,
+    fontSize: 10,
+  },
+  foodCountBadge: {
+    minWidth: 27,
+    height: 27,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 7,
+    borderRadius: 14,
+    backgroundColor: 'rgba(121, 201, 154, 0.13)',
+    borderWidth: 1,
+    borderColor: 'rgba(121, 201, 154, 0.25)',
+  },
+  foodCountText: {
+    color: COLORS.green,
+    fontSize: 10,
+    fontWeight: '700',
+  },
+  foodPresetList: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'space-between',
+    gap: 9,
+  },
+  foodPresetButton: {
+    width: '48%',
+    minHeight: 122,
+    justifyContent: 'space-between',
+    padding: 12,
+    borderRadius: 15,
+    backgroundColor: '#171D1B',
+    borderWidth: 1,
+    borderColor: 'rgba(121, 201, 154, 0.24)',
+    shadowColor: COLORS.green,
+    shadowOpacity: 0.08,
+    shadowRadius: 9,
+    elevation: 2,
+  },
+  foodPresetPressed: {
+    opacity: 0.78,
+    transform: [{ scale: 0.98 }],
+  },
+  foodPresetTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  foodPresetIcon: {
+    width: 31,
+    height: 31,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 16,
+    backgroundColor: 'rgba(121, 201, 154, 0.13)',
+  },
+  foodPresetPlus: {
+    width: 27,
+    height: 27,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 14,
+    backgroundColor: '#26834D',
+  },
+  foodPresetName: {
+    color: COLORS.text,
+    fontSize: 12,
+    fontWeight: '700',
+    marginTop: 8,
+  },
+  foodPresetMacros: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    marginTop: 4,
+  },
+  foodPresetCarbs: {
+    color: COLORS.green,
+    fontSize: 10,
+    fontWeight: '600',
+  },
+  foodPresetCalories: {
+    color: COLORS.textMuted,
+    fontSize: 9,
+    fontVariant: ['tabular-nums'],
+  },
+  emptyFoodHint: {
+    color: COLORS.textMuted,
+    fontSize: 10,
+    paddingVertical: 6,
+  },
   foodLogRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1102,6 +1442,65 @@ const styles = StyleSheet.create({
   foodDetails: {
     color: COLORS.textMuted,
     fontSize: 10,
+  },
+  modalBackdrop: {
+    flex: 1,
+    justifyContent: 'center',
+    padding: 22,
+    backgroundColor: 'rgba(0, 0, 0, 0.72)',
+  },
+  foodEditCard: {
+    alignSelf: 'center',
+    width: '100%',
+    maxWidth: 460,
+    padding: 18,
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    backgroundColor: COLORS.surface,
+  },
+  foodEditHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    gap: 12,
+    marginBottom: 14,
+  },
+  foodEditTitle: {
+    flex: 1,
+    color: COLORS.text,
+    fontSize: 17,
+    fontWeight: '600',
+  },
+  closeFoodEditorButton: {
+    width: 32,
+    height: 32,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 10,
+    backgroundColor: COLORS.surfaceRaised,
+  },
+  editFieldLabel: {
+    color: COLORS.textMuted,
+    fontSize: 10,
+    fontWeight: '600',
+    marginBottom: 7,
+  },
+  editNutritionRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginTop: 12,
+  },
+  editNutritionField: {
+    flex: 1,
+    minWidth: 0,
+  },
+  foodEditActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    gap: 8,
+    marginTop: 14,
   },
   pressed: {
     opacity: 0.65,

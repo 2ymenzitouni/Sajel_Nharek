@@ -22,9 +22,10 @@ Sajel Nharek is a dark-mode, offline-first personal tracker for daily notes, str
 ### Nutrition
 
 - Log weigh-ins and view a graph of the latest seven entries. Delete weigh-ins from the history.
-- Add food entries for today with a name, carbs in grams, and optional calories. Empty calorie values are excluded from the calorie total.
+- Save foods as reusable quick-add buttons with a name, carbs in grams, and optional calories; tap a button to log that food for today.
+- Tap a food in today's entries to edit its name, carbs, or calories. Empty calorie values are excluded from the calorie total.
 - See today's carb and calorie totals and the current week's carb total.
-- Set a weekly carb goal for Monday through Sunday. Tap the centered green goal value to edit it and see whether the weekly total has reached it.
+- Set a daily carb goal. Tap the centered green goal value to edit it and see whether today's total has reached or exceeded it.
 - Delete today's food entries; totals update when an entry is removed.
 
 ## Data and privacy
