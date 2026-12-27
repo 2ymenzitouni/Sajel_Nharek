@@ -14,7 +14,6 @@ import {
   View,
 } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
-import Animated, { FadeIn } from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { AppBottomNav } from '@/components/app-bottom-nav';
@@ -395,7 +394,7 @@ function CalendarGrid({
   onDayLongPress: (key: string) => void;
 }) {
   return (
-    <Animated.View key={`${year}-${month}`} entering={FadeIn.duration(180)}>
+    <View>
       <View style={styles.weekdays}>
         {WEEKDAYS.map((weekday) => (
           <Text key={weekday} style={styles.weekday}>
@@ -471,7 +470,7 @@ function CalendarGrid({
           </View>
         ))}
       </View>
-    </Animated.View>
+    </View>
   );
 }
 
