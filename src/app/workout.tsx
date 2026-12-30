@@ -32,6 +32,7 @@ type Exercise = {
   name: string;
   sets: string[];
   weightKg: number | null;
+  weightSuggestionDismissed?: boolean;
   note?: string;
 };
 
@@ -80,6 +81,7 @@ type WorkoutDialog =
 const STORAGE_KEY = '@sajel/workout-v1';
 const FOUR_KG_GROUPS = new Set(['rear-delts', 'triceps', 'back']);
 const FOUR_KG_EXERCISES = new Set(['butter-fly', 'leg-extension', 'hamstrings']);
+const WEIGHT_SUGGESTION_REP_THRESHOLD = 13;
 const COLORS = {
   background: '#08090B',
   surface: '#111316',
@@ -90,6 +92,9 @@ const COLORS = {
   muted: '#777C85',
   green: '#79C99A',
   red: '#E17C7C',
+  yellow: '#F2C94C',
+  warningSurface: 'rgba(242, 201, 76, 0.12)',
+  warningBorder: 'rgba(242, 201, 76, 0.48)',
 };
 
 const INITIAL_WORKOUT: WorkoutData = {
@@ -187,10 +192,26 @@ function isWorkoutData(value: unknown): value is WorkoutData {
               (typeof exercise.weightKg === 'number' &&
                 Number.isFinite(exercise.weightKg) &&
                 exercise.weightKg >= 0)) &&
+            (exercise.weightSuggestionDismissed === undefined ||
+              typeof exercise.weightSuggestionDismissed === 'boolean') &&
             (exercise.note === undefined || typeof exercise.note === 'string'),
         ) &&
         (group.note === undefined || typeof group.note === 'string'),
     )
+  );
+}
+
+function getFirstSetRepCount(sets: string[]) {
+  const firstSet = Number(sets[0]);
+  return Number.isInteger(firstSet) && firstSet >= 0 ? firstSet : null;
+}
+
+function shouldShowWeightSuggestion(exercise: Exercise) {
+  const firstSetRepCount = getFirstSetRepCount(exercise.sets);
+  return (
+    firstSetRepCount !== null &&
+    firstSetRepCount >= WEIGHT_SUGGESTION_REP_THRESHOLD &&
+    exercise.weightSuggestionDismissed !== true
   );
 }
 
@@ -251,6 +272,7 @@ export default function WorkoutScreen() {
   const [nameDraft, setNameDraft] = useState('');
   const [weightDraft, setWeightDraft] = useState('');
   const [setsDraft, setSetsDraft] = useState<string[]>([]);
+  const [focusedSetIndex, setFocusedSetIndex] = useState(0);
   const [noteDraft, setNoteDraft] = useState('');
   const [dialogError, setDialogError] = useState<string | null>(null);
   const [exerciseLayouts, setExerciseLayouts] = useState(
@@ -294,8 +316,9 @@ export default function WorkoutScreen() {
       });
   };
 
-  const openDialog = (next: WorkoutDialog) => {
+  const openDialog = (next: WorkoutDialog, focusSetIndex = 0) => {
     setDialog(next);
+    setFocusedSetIndex(focusSetIndex);
     setNameDraft(next.type === 'edit-exercise' ? next.exercise.name : '');
     setWeightDraft(
       next.type === 'edit-exercise' && next.exercise.weightKg !== null
@@ -311,9 +334,74 @@ export default function WorkoutScreen() {
     setDialogError(null);
   };
 
-  const closeDialog = () => {
+  const dismissDialog = () => {
     setDialog(null);
     setDialogError(null);
+  };
+
+  const saveExerciseDraft = (
+    currentDialog: Extract<WorkoutDialog, { type: 'add-exercise' | 'edit-exercise' }>,
+  ) => {
+    const name = nameDraft.trim();
+    if (!name) {
+      setDialogError('Enter an exercise name.');
+      return false;
+    }
+    const parsedWeight = weightDraft.trim() ? Number(weightDraft) : null;
+    if (parsedWeight !== null && (!Number.isFinite(parsedWeight) || parsedWeight < 0)) {
+      setDialogError('Enter a valid weight of 0 or more.');
+      return false;
+    }
+
+    const sets = setsDraft.map((set) => set.trim()).filter(Boolean);
+    const existing = currentDialog.type === 'edit-exercise' ? currentDialog.exercise : null;
+    const firstSetRepCount = getFirstSetRepCount(sets);
+    const wasAtRepThreshold =
+      existing !== null &&
+      (getFirstSetRepCount(existing.sets) ?? 0) >= WEIGHT_SUGGESTION_REP_THRESHOLD;
+    const isAtRepThreshold =
+      firstSetRepCount !== null && firstSetRepCount >= WEIGHT_SUGGESTION_REP_THRESHOLD;
+    const repsChanged =
+      existing !== null && JSON.stringify(existing.sets) !== JSON.stringify(sets);
+    const weightChanged = existing !== null && existing.weightKg !== parsedWeight;
+    const weightSuggestionDismissed =
+      existing === null
+        ? undefined
+        : isAtRepThreshold
+          ? wasAtRepThreshold
+            ? repsChanged || weightChanged || existing.weightSuggestionDismissed === true
+            : false
+          : false;
+
+    const exercise: Exercise = {
+      id: currentDialog.type === 'edit-exercise' ? currentDialog.exerciseId : createId('exercise'),
+      name,
+      sets,
+      weightKg: parsedWeight,
+      ...(weightSuggestionDismissed === undefined ? {} : { weightSuggestionDismissed }),
+      ...(noteDraft.trim() ? { note: noteDraft.trim() } : {}),
+    };
+    saveWorkout({
+      groups: workoutRef.current.groups.map((group) =>
+        group.id === currentDialog.groupId
+          ? {
+              ...group,
+              exercises:
+                currentDialog.type === 'edit-exercise'
+                  ? group.exercises.map((current) =>
+                      current.id === currentDialog.exerciseId ? exercise : current,
+                    )
+                  : [...group.exercises, exercise],
+            }
+          : group,
+      ),
+    });
+    return true;
+  };
+
+  const closeDialog = () => {
+    if (dialog?.type === 'edit-exercise' && !saveExerciseDraft(dialog)) return;
+    dismissDialog();
   };
 
   const updateWeight = (groupId: string, exerciseId: string, direction: -1 | 1) => {
@@ -337,6 +425,9 @@ export default function WorkoutScreen() {
                           ).toFixed(1),
                         ),
                       ),
+                      weightSuggestionDismissed:
+                        (getFirstSetRepCount(exercise.sets) ?? 0) >=
+                        WEIGHT_SUGGESTION_REP_THRESHOLD,
                     },
               ),
             },
@@ -396,43 +487,8 @@ export default function WorkoutScreen() {
       return;
     }
     if (dialog.type !== 'add-exercise' && dialog.type !== 'edit-exercise') return;
-
-    const name = nameDraft.trim();
-    if (!name) {
-      setDialogError('Enter an exercise name.');
-      return;
-    }
-    const parsedWeight = weightDraft.trim() ? Number(weightDraft) : null;
-    if (
-      parsedWeight !== null &&
-      (!Number.isFinite(parsedWeight) || parsedWeight < 0)
-    ) {
-      setDialogError('Enter a valid weight of 0 or more.');
-      return;
-    }
-    const exercise: Exercise = {
-      id: dialog.type === 'edit-exercise' ? dialog.exerciseId : createId('exercise'),
-      name,
-      sets: setsDraft.map((set) => set.trim()).filter(Boolean),
-      weightKg: parsedWeight,
-      ...(noteDraft.trim() ? { note: noteDraft.trim() } : {}),
-    };
-    saveWorkout({
-      groups: workoutRef.current.groups.map((group) =>
-        group.id === dialog.groupId
-          ? {
-              ...group,
-              exercises:
-                dialog.type === 'edit-exercise'
-                  ? group.exercises.map((current) =>
-                      current.id === dialog.exerciseId ? exercise : current,
-                    )
-                  : [...group.exercises, exercise],
-            }
-          : group,
-      ),
-    });
-    closeDialog();
+    if (!saveExerciseDraft(dialog)) return;
+    dismissDialog();
   };
 
   const confirmDelete = () => {
@@ -577,6 +633,7 @@ export default function WorkoutScreen() {
                     groupId={group.id}
                     groupIndex={groupIndex}
                     layoutCenters={layoutCenters}
+                    showWeightSuggestion={shouldShowWeightSuggestion(exercise)}
                     onDelete={() =>
                       openDialog({
                         type: 'delete-exercise',
@@ -586,13 +643,13 @@ export default function WorkoutScreen() {
                         exerciseName: exercise.name,
                       })
                     }
-                    onEdit={() =>
+                    onEdit={(setIndex = 0) =>
                       openDialog({
                         type: 'edit-exercise',
                         groupId: group.id,
                         exerciseId: exercise.id,
                         exercise,
-                      })
+                      }, setIndex)
                     }
                     onLayout={(layout) => {
                       setExerciseLayouts((current) => {
@@ -723,7 +780,9 @@ export default function WorkoutScreen() {
                         {index > 0 && <Text style={styles.repComma}>,</Text>}
                         <TextInput
                           accessibilityLabel={`Repetitions for set ${index + 1}`}
-                          autoFocus={dialog.type === 'edit-exercise' && index === 0}
+                          autoFocus={
+                            dialog.type === 'edit-exercise' && index === focusedSetIndex
+                          }
                           keyboardType="number-pad"
                           maxLength={3}
                           onChangeText={(value) =>
@@ -736,7 +795,6 @@ export default function WorkoutScreen() {
                           placeholder="—"
                           placeholderTextColor={COLORS.textMuted}
                           returnKeyType="done"
-                          selectTextOnFocus
                           style={styles.repInput}
                           value={set}
                         />
@@ -772,14 +830,22 @@ export default function WorkoutScreen() {
             {!!dialogError && <Text style={styles.dialogError}>{dialogError}</Text>}
 
             <View style={styles.dialogActions}>
-              <Pressable onPress={closeDialog} style={styles.cancelButton}>
-                <Text style={styles.cancelText}>Cancel</Text>
-              </Pressable>
+              {dialog?.type !== 'edit-exercise' && (
+                <Pressable onPress={closeDialog} style={styles.cancelButton}>
+                  <Text style={styles.cancelText}>Cancel</Text>
+                </Pressable>
+              )}
               <Pressable
-                onPress={isDeleteDialog ? confirmDelete : saveDialog}
+                onPress={
+                  isDeleteDialog
+                    ? confirmDelete
+                    : dialog?.type === 'edit-exercise'
+                      ? closeDialog
+                      : saveDialog
+                }
                 style={[styles.primaryButton, isDeleteDialog && styles.deleteButton]}>
                 <Text style={styles.primaryButtonText}>
-                  {isDeleteDialog ? 'Delete' : 'Save'}
+                  {isDeleteDialog ? 'Delete' : dialog?.type === 'edit-exercise' ? 'Done' : 'Save'}
                 </Text>
               </Pressable>
             </View>
@@ -800,10 +866,11 @@ type DraggableExerciseCardProps = {
   groupIndex: number;
   layoutCenters: number[];
   onDelete: () => void;
-  onEdit: () => void;
+  onEdit: (setIndex?: number) => void;
   onLayout: (layout: ExerciseLayout) => void;
   onReorder: (groupId: string, exerciseId: string, toIndex: number) => void;
   onWeightChange: (direction: 1 | -1) => void;
+  showWeightSuggestion: boolean;
   weightStep: number;
 };
 
@@ -821,6 +888,7 @@ function DraggableExerciseCard({
   onLayout,
   onReorder,
   onWeightChange,
+  showWeightSuggestion,
   weightStep,
 }: DraggableExerciseCardProps) {
   const animatedStyle = useAnimatedStyle(() => {
@@ -855,11 +923,19 @@ function DraggableExerciseCard({
         { scale: withSpring(isActive ? 1.035 : 1, { damping: 18, stiffness: 250 }) },
       ],
       backgroundColor: withTiming(
-        isActive ? 'rgba(220, 38, 38, 0.3)' : COLORS.surfaceRaised,
+        isActive
+          ? 'rgba(220, 38, 38, 0.3)'
+          : showWeightSuggestion
+            ? COLORS.warningSurface
+            : COLORS.surfaceRaised,
         { duration: 120 },
       ),
       borderColor: withTiming(
-        isActive ? 'rgba(239, 68, 68, 0.75)' : 'transparent',
+        isActive
+          ? 'rgba(239, 68, 68, 0.75)'
+          : showWeightSuggestion
+            ? COLORS.warningBorder
+            : 'transparent',
         { duration: 120 },
       ),
       elevation: isActive ? 8 : 0,
@@ -928,7 +1004,7 @@ function DraggableExerciseCard({
             accessibilityLabel={`Edit ${exercise.name}`}
             accessibilityHint="Edit the exercise name, weight, sets, and note. Long press and drag to reorder."
             accessibilityRole="button"
-            onPress={onEdit}
+            onPress={() => onEdit()}
             style={styles.exerciseNameButton}>
             <Text style={styles.exerciseName}>{wrapExerciseName(exercise.name)}</Text>
           </Pressable>
@@ -940,7 +1016,7 @@ function DraggableExerciseCard({
                   accessibilityLabel={`Edit ${exercise.name}, set ${index + 1}`}
                   accessibilityHint="Edit this exercise's name, weight, sets, and note"
                   accessibilityRole="button"
-                  onPress={onEdit}
+                  onPress={() => onEdit(index)}
                   style={styles.setButton}>
                   <Text style={styles.setsText}>{set}</Text>
                 </Pressable>
@@ -984,6 +1060,11 @@ function DraggableExerciseCard({
             <X color={COLORS.textMuted} size={15} />
           </Pressable>
         </View>
+        {showWeightSuggestion && (
+          <Text style={styles.progressionWarning}>
+            {getFirstSetRepCount(exercise.sets)} reps on set 1 · increase weight next time
+          </Text>
+        )}
         {!!exercise.note && <Text style={styles.exerciseNote}>{exercise.note}</Text>}
       </Animated.View>
     </GestureDetector>
@@ -1173,6 +1254,12 @@ const styles = StyleSheet.create({
   exerciseNote: {
     color: COLORS.textMuted,
     fontSize: 10,
+    marginTop: 7,
+  },
+  progressionWarning: {
+    color: COLORS.yellow,
+    fontSize: 10,
+    fontWeight: '600',
     marginTop: 7,
   },
   addButton: {
