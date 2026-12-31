@@ -32,8 +32,12 @@ type Exercise = {
   name: string;
   sets: string[];
   weightKg: number | null;
-  weightSuggestionDismissed?: boolean;
   note?: string;
+};
+
+type WeightSuggestion = {
+  setIndex: number;
+  repCount: number;
 };
 
 type MuscleGroup = {
@@ -192,8 +196,6 @@ function isWorkoutData(value: unknown): value is WorkoutData {
               (typeof exercise.weightKg === 'number' &&
                 Number.isFinite(exercise.weightKg) &&
                 exercise.weightKg >= 0)) &&
-            (exercise.weightSuggestionDismissed === undefined ||
-              typeof exercise.weightSuggestionDismissed === 'boolean') &&
             (exercise.note === undefined || typeof exercise.note === 'string'),
         ) &&
         (group.note === undefined || typeof group.note === 'string'),
@@ -201,18 +203,13 @@ function isWorkoutData(value: unknown): value is WorkoutData {
   );
 }
 
-function getFirstSetRepCount(sets: string[]) {
-  const firstSet = Number(sets[0]);
-  return Number.isInteger(firstSet) && firstSet >= 0 ? firstSet : null;
-}
-
-function shouldShowWeightSuggestion(exercise: Exercise) {
-  const firstSetRepCount = getFirstSetRepCount(exercise.sets);
-  return (
-    firstSetRepCount !== null &&
-    firstSetRepCount >= WEIGHT_SUGGESTION_REP_THRESHOLD &&
-    exercise.weightSuggestionDismissed !== true
-  );
+function getWeightSuggestion(sets: string[]): WeightSuggestion | null {
+  const setIndex = sets.findIndex((set) => {
+    const repCount = Number(set);
+    return Number.isInteger(repCount) && repCount >= WEIGHT_SUGGESTION_REP_THRESHOLD;
+  });
+  if (setIndex === -1) return null;
+  return { setIndex, repCount: Number(sets[setIndex]) };
 }
 
 function getErrorMessage(error: unknown) {
@@ -354,31 +351,11 @@ export default function WorkoutScreen() {
     }
 
     const sets = setsDraft.map((set) => set.trim()).filter(Boolean);
-    const existing = currentDialog.type === 'edit-exercise' ? currentDialog.exercise : null;
-    const firstSetRepCount = getFirstSetRepCount(sets);
-    const wasAtRepThreshold =
-      existing !== null &&
-      (getFirstSetRepCount(existing.sets) ?? 0) >= WEIGHT_SUGGESTION_REP_THRESHOLD;
-    const isAtRepThreshold =
-      firstSetRepCount !== null && firstSetRepCount >= WEIGHT_SUGGESTION_REP_THRESHOLD;
-    const repsChanged =
-      existing !== null && JSON.stringify(existing.sets) !== JSON.stringify(sets);
-    const weightChanged = existing !== null && existing.weightKg !== parsedWeight;
-    const weightSuggestionDismissed =
-      existing === null
-        ? undefined
-        : isAtRepThreshold
-          ? wasAtRepThreshold
-            ? repsChanged || weightChanged || existing.weightSuggestionDismissed === true
-            : false
-          : false;
-
     const exercise: Exercise = {
       id: currentDialog.type === 'edit-exercise' ? currentDialog.exerciseId : createId('exercise'),
       name,
       sets,
       weightKg: parsedWeight,
-      ...(weightSuggestionDismissed === undefined ? {} : { weightSuggestionDismissed }),
       ...(noteDraft.trim() ? { note: noteDraft.trim() } : {}),
     };
     saveWorkout({
@@ -425,9 +402,6 @@ export default function WorkoutScreen() {
                           ).toFixed(1),
                         ),
                       ),
-                      weightSuggestionDismissed:
-                        (getFirstSetRepCount(exercise.sets) ?? 0) >=
-                        WEIGHT_SUGGESTION_REP_THRESHOLD,
                     },
               ),
             },
@@ -633,7 +607,7 @@ export default function WorkoutScreen() {
                     groupId={group.id}
                     groupIndex={groupIndex}
                     layoutCenters={layoutCenters}
-                    showWeightSuggestion={shouldShowWeightSuggestion(exercise)}
+                    weightSuggestion={getWeightSuggestion(exercise.sets)}
                     onDelete={() =>
                       openDialog({
                         type: 'delete-exercise',
@@ -870,7 +844,7 @@ type DraggableExerciseCardProps = {
   onLayout: (layout: ExerciseLayout) => void;
   onReorder: (groupId: string, exerciseId: string, toIndex: number) => void;
   onWeightChange: (direction: 1 | -1) => void;
-  showWeightSuggestion: boolean;
+  weightSuggestion: WeightSuggestion | null;
   weightStep: number;
 };
 
@@ -888,9 +862,10 @@ function DraggableExerciseCard({
   onLayout,
   onReorder,
   onWeightChange,
-  showWeightSuggestion,
+  weightSuggestion,
   weightStep,
 }: DraggableExerciseCardProps) {
+  const showWeightSuggestion = weightSuggestion !== null;
   const animatedStyle = useAnimatedStyle(() => {
     const isActive =
       dragValues.groupIndex.value === groupIndex &&
@@ -1060,9 +1035,10 @@ function DraggableExerciseCard({
             <X color={COLORS.textMuted} size={15} />
           </Pressable>
         </View>
-        {showWeightSuggestion && (
+        {weightSuggestion && (
           <Text style={styles.progressionWarning}>
-            {getFirstSetRepCount(exercise.sets)} reps on set 1 · increase weight next time
+            Set {weightSuggestion.setIndex + 1} reached {weightSuggestion.repCount} reps ·
+            increase weight next time
           </Text>
         )}
         {!!exercise.note && <Text style={styles.exerciseNote}>{exercise.note}</Text>}
