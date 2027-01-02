@@ -1,5 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { ChevronLeft, ChevronRight, Lightbulb, X } from 'lucide-react-native';
+import { BellRing, ChevronLeft, ChevronRight, Lightbulb, X } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -10,6 +10,7 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
+  Switch,
   Text,
   TextInput,
   View,
@@ -18,6 +19,12 @@ import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { AppBottomNav } from '@/components/app-bottom-nav';
+import {
+  getDailyReminderPreferences,
+  scheduleTestReminder,
+  setDailyRemindersEnabled,
+  syncDailyReminders,
+} from '@/lib/day-reminders';
 
 type DayStatus = 'completed' | 'failed';
 type CalendarData = {
@@ -102,6 +109,10 @@ export default function HomeScreen() {
   const [storageError, setStorageError] = useState<string | null>(null);
   const [noteDate, setNoteDate] = useState<string | null>(null);
   const [noteDraft, setNoteDraft] = useState('');
+  const [remindersEnabled, setRemindersEnabled] = useState(false);
+  const [isUpdatingReminders, setIsUpdatingReminders] = useState(false);
+  const [reminderError, setReminderError] = useState<string | null>(null);
+  const [reminderFeedback, setReminderFeedback] = useState<string | null>(null);
 
   const loadCalendar = useCallback(async () => {
     try {
@@ -122,12 +133,31 @@ export default function HomeScreen() {
         if (!active) return;
         dataRef.current = loaded;
         setCalendarData(loaded);
+        void syncDailyReminders(loaded.statuses).catch((error: unknown) => {
+          if (active) {
+            setReminderError(`Could not update reminders. ${getErrorMessage(error)}`);
+          }
+        });
       })
       .catch((error: unknown) => {
         if (active) setLoadError(`Could not load your saved calendar. ${getErrorMessage(error)}`);
       })
       .finally(() => {
         if (active) setIsLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    getDailyReminderPreferences()
+      .then((preferences) => {
+        if (active) setRemindersEnabled(preferences.enabled);
+      })
+      .catch((error: unknown) => {
+        if (active) setReminderError(`Could not load reminder settings. ${getErrorMessage(error)}`);
       });
     return () => {
       active = false;
@@ -176,6 +206,38 @@ export default function HomeScreen() {
     else if (current === 'completed') statuses[key] = 'failed';
     else delete statuses[key];
     saveCalendar({ ...dataRef.current, statuses });
+    setReminderError(null);
+    void syncDailyReminders(statuses, key).catch((error: unknown) => {
+      setReminderError(`Could not update reminders. ${getErrorMessage(error)}`);
+    });
+  };
+
+  const updateReminderSetting = async (enabled: boolean) => {
+    setIsUpdatingReminders(true);
+    setReminderError(null);
+    setReminderFeedback(null);
+    try {
+      await setDailyRemindersEnabled(enabled, dataRef.current.statuses);
+      setRemindersEnabled(enabled);
+    } catch (error) {
+      setReminderError(getErrorMessage(error));
+    } finally {
+      setIsUpdatingReminders(false);
+    }
+  };
+
+  const testReminder = async () => {
+    setIsUpdatingReminders(true);
+    setReminderError(null);
+    setReminderFeedback(null);
+    try {
+      await scheduleTestReminder();
+      setReminderFeedback('Test notification will arrive in a moment.');
+    } catch (error) {
+      setReminderError(getErrorMessage(error));
+    } finally {
+      setIsUpdatingReminders(false);
+    }
   };
 
   const openNoteEditor = (key: string) => {
@@ -289,6 +351,44 @@ export default function HomeScreen() {
             <View style={styles.legendItem}>
               <View style={styles.legendEmpty} />
               <Text style={styles.legendText}>Empty</Text>
+            </View>
+          </View>
+          <View style={styles.reminderPanel}>
+            <View style={styles.reminderRow}>
+              <BellRing color={COLORS.green} size={17} />
+              <View style={styles.reminderCopy}>
+                <Text style={styles.reminderTitle}>Daily reminder</Text>
+                <Text style={styles.reminderDescription}>
+                  10 PM · repeats every 30 min if unmarked
+                </Text>
+              </View>
+              <Switch
+                accessibilityLabel="Enable daily reminders"
+                accessibilityState={{ checked: remindersEnabled, disabled: isUpdatingReminders }}
+                disabled={isUpdatingReminders || Platform.OS === 'web'}
+                onValueChange={(enabled) => void updateReminderSetting(enabled)}
+                thumbColor={remindersEnabled ? COLORS.green : '#A0A4AB'}
+                trackColor={{ false: '#34383E', true: 'rgba(121, 201, 154, 0.4)' }}
+                value={remindersEnabled}
+              />
+            </View>
+            <View style={styles.reminderFooter}>
+              <View style={styles.reminderMessage}>
+                {!!reminderError && <Text style={styles.reminderError}>{reminderError}</Text>}
+                {!!reminderFeedback && (
+                  <Text style={styles.reminderFeedback}>{reminderFeedback}</Text>
+                )}
+              </View>
+              <Pressable
+                accessibilityRole="button"
+                disabled={isUpdatingReminders || Platform.OS === 'web'}
+                onPress={() => void testReminder()}
+                style={({ pressed }) => [
+                  styles.testReminderButton,
+                  (pressed || isUpdatingReminders || Platform.OS === 'web') && styles.pressed,
+                ]}>
+                <Text style={styles.testReminderText}>Test notification</Text>
+              </Pressable>
             </View>
           </View>
         </View>
@@ -768,6 +868,63 @@ const styles = StyleSheet.create({
     height: 6,
     borderRadius: 3,
     backgroundColor: COLORS.muted,
+  },
+  reminderPanel: {
+    borderTopColor: COLORS.border,
+    borderTopWidth: 1,
+    marginTop: 14,
+    paddingTop: 13,
+  },
+  reminderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 9,
+  },
+  reminderCopy: {
+    flex: 1,
+    minWidth: 0,
+  },
+  reminderTitle: {
+    color: COLORS.text,
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  reminderDescription: {
+    color: COLORS.textMuted,
+    fontSize: 9,
+    marginTop: 3,
+  },
+  reminderFooter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    marginTop: 8,
+  },
+  reminderMessage: {
+    flex: 1,
+  },
+  reminderError: {
+    color: '#F0A5A5',
+    fontSize: 9,
+    lineHeight: 13,
+  },
+  reminderFeedback: {
+    color: COLORS.green,
+    fontSize: 9,
+    lineHeight: 13,
+  },
+  testReminderButton: {
+    minHeight: 34,
+    justifyContent: 'center',
+    paddingHorizontal: 10,
+    borderRadius: 9,
+    backgroundColor: COLORS.surfaceRaised,
+  },
+  testReminderText: {
+    color: COLORS.accent,
+    fontSize: 10,
+    fontWeight: '600',
   },
   statsHeader: {
     flexDirection: 'row',

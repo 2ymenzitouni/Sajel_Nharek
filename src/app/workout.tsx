@@ -1,6 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { Dumbbell, Minus, Plus, Trash2, X } from 'lucide-react-native';
-import { useEffect, useRef, useState } from 'react';
+import { Dumbbell, MapPin, Minus, Plus, Trash2, X } from 'lucide-react-native';
+import { type ComponentRef, useEffect, useRef, useState } from 'react';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import {
   ActivityIndicator,
@@ -49,6 +49,7 @@ type MuscleGroup = {
 
 type WorkoutData = {
   groups: MuscleGroup[];
+  markedExercise?: { groupId: string; exerciseId: string } | null;
 };
 
 type ExerciseLayout = {
@@ -179,6 +180,11 @@ function isWorkoutData(value: unknown): value is WorkoutData {
   return (
     isRecord(value) &&
     Array.isArray(value.groups) &&
+    (value.markedExercise === undefined ||
+      value.markedExercise === null ||
+      (isRecord(value.markedExercise) &&
+        typeof value.markedExercise.groupId === 'string' &&
+        typeof value.markedExercise.exerciseId === 'string')) &&
     value.groups.every(
       (group) =>
         isRecord(group) &&
@@ -272,6 +278,7 @@ export default function WorkoutScreen() {
   const [focusedSetIndex, setFocusedSetIndex] = useState(0);
   const [noteDraft, setNoteDraft] = useState('');
   const [dialogError, setDialogError] = useState<string | null>(null);
+  const editorScrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
   const [exerciseLayouts, setExerciseLayouts] = useState(
     () => new Map<string, ExerciseLayout>(),
   );
@@ -359,6 +366,7 @@ export default function WorkoutScreen() {
       ...(noteDraft.trim() ? { note: noteDraft.trim() } : {}),
     };
     saveWorkout({
+      ...workoutRef.current,
       groups: workoutRef.current.groups.map((group) =>
         group.id === currentDialog.groupId
           ? {
@@ -383,6 +391,7 @@ export default function WorkoutScreen() {
 
   const updateWeight = (groupId: string, exerciseId: string, direction: -1 | 1) => {
     const next: WorkoutData = {
+      ...workoutRef.current,
       groups: workoutRef.current.groups.map((group) =>
         group.id !== groupId
           ? group
@@ -408,6 +417,15 @@ export default function WorkoutScreen() {
       ),
     };
     saveWorkout(next);
+  };
+
+  const toggleExerciseMark = (groupId: string, exerciseId: string) => {
+    const marked = workoutRef.current.markedExercise;
+    const isCurrentMark = marked?.groupId === groupId && marked.exerciseId === exerciseId;
+    saveWorkout({
+      ...workoutRef.current,
+      markedExercise: isCurrentMark ? null : { groupId, exerciseId },
+    });
   };
 
   const clearDrag = () => {
@@ -438,6 +456,7 @@ export default function WorkoutScreen() {
     exercises.splice(Math.min(toIndex, exercises.length), 0, movedExercise);
     if (!exercises.every((exercise, index) => exercise.id === group.exercises[index]?.id)) {
       saveWorkout({
+        ...workoutRef.current,
         groups: workoutRef.current.groups.map((item) =>
           item.id === group.id ? { ...item, exercises } : item,
         ),
@@ -455,6 +474,7 @@ export default function WorkoutScreen() {
         return;
       }
       saveWorkout({
+        ...workoutRef.current,
         groups: [...workoutRef.current.groups, { id: createId('group'), name, exercises: [] }],
       });
       closeDialog();
@@ -467,12 +487,20 @@ export default function WorkoutScreen() {
 
   const confirmDelete = () => {
     if (!dialog) return;
+    const marked = workoutRef.current.markedExercise;
     if (dialog.type === 'delete-group') {
       saveWorkout({
+        ...workoutRef.current,
+        markedExercise: marked?.groupId === dialog.groupId ? null : marked,
         groups: workoutRef.current.groups.filter((group) => group.id !== dialog.groupId),
       });
     } else if (dialog.type === 'delete-exercise') {
       saveWorkout({
+        ...workoutRef.current,
+        markedExercise:
+          marked?.groupId === dialog.groupId && marked.exerciseId === dialog.exerciseId
+            ? null
+            : marked,
         groups: workoutRef.current.groups.map((group) =>
           group.id === dialog.groupId
             ? {
@@ -606,6 +634,10 @@ export default function WorkoutScreen() {
                     exerciseIndex={exerciseIndex}
                     groupId={group.id}
                     groupIndex={groupIndex}
+                    isMarked={
+                      workout.markedExercise?.groupId === group.id &&
+                      workout.markedExercise.exerciseId === exercise.id
+                    }
                     layoutCenters={layoutCenters}
                     weightSuggestion={getWeightSuggestion(exercise.sets)}
                     onDelete={() =>
@@ -637,6 +669,7 @@ export default function WorkoutScreen() {
                       });
                     }}
                     onReorder={reorderExercise}
+                    onToggleMark={() => toggleExerciseMark(group.id, exercise.id)}
                     onWeightChange={(direction) =>
                       updateWeight(group.id, exercise.id, direction)
                     }
@@ -684,7 +717,7 @@ export default function WorkoutScreen() {
         onRequestClose={closeDialog}>
         <KeyboardAvoidingView
           style={styles.modalBackdrop}
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
           <Pressable
             accessibilityLabel="Close editor"
             accessibilityRole="button"
@@ -702,106 +735,118 @@ export default function WorkoutScreen() {
               </Pressable>
             </View>
 
-            {dialog?.type === 'add-group' && (
-              <TextInput
-                autoFocus
-                onChangeText={setNameDraft}
-                onSubmitEditing={saveDialog}
-                placeholder="Muscle name"
-                placeholderTextColor={COLORS.textMuted}
-                returnKeyType="done"
-                style={styles.input}
-                value={nameDraft}
-              />
-            )}
+            <ScrollView
+              ref={editorScrollRef}
+              keyboardShouldPersistTaps="handled"
+              showsVerticalScrollIndicator={false}
+              style={styles.dialogScroll}
+              contentContainerStyle={styles.dialogScrollContent}>
+              {dialog?.type === 'add-group' && (
+                <TextInput
+                  autoFocus
+                  onChangeText={setNameDraft}
+                  onSubmitEditing={saveDialog}
+                  placeholder="Muscle name"
+                  placeholderTextColor={COLORS.textMuted}
+                  returnKeyType="done"
+                  style={styles.input}
+                  value={nameDraft}
+                />
+              )}
 
-            {(dialog?.type === 'add-exercise' || dialog?.type === 'edit-exercise') && (
-              <>
-                <View style={styles.formField}>
-                  <Text style={styles.formLabel}>Exercise name</Text>
-                  <TextInput
-                    autoFocus={dialog.type === 'add-exercise'}
-                    onChangeText={setNameDraft}
-                    placeholder="Exercise name"
-                    placeholderTextColor={COLORS.textMuted}
-                    returnKeyType="next"
-                    style={styles.input}
-                    value={nameDraft}
-                  />
-                </View>
-                <View style={styles.formField}>
-                  <Text style={styles.formLabel}>
-                    Weight (kg){dialog.type === 'edit-exercise' ? ' · read only' : ''}
-                  </Text>
-                  <TextInput
-                    editable={dialog.type !== 'edit-exercise'}
-                    keyboardType="decimal-pad"
-                    onChangeText={setWeightDraft}
-                    placeholder="Optional"
-                    placeholderTextColor={COLORS.textMuted}
-                    style={[
-                      styles.input,
-                      dialog.type === 'edit-exercise' && styles.readOnlyInput,
-                    ]}
-                    value={weightDraft}
-                  />
-                </View>
-                <View style={styles.formField}>
-                  <Text style={styles.formLabel}>Reps for each set</Text>
-                  <View style={styles.repsInputRow}>
-                    {setsDraft.map((set, index) => (
-                      <View key={`rep-${index}`} style={styles.repInputGroup}>
-                        {index > 0 && <Text style={styles.repComma}>,</Text>}
-                        <TextInput
-                          accessibilityLabel={`Repetitions for set ${index + 1}`}
-                          autoFocus={
-                            dialog.type === 'edit-exercise' && index === focusedSetIndex
-                          }
-                          keyboardType="number-pad"
-                          maxLength={3}
-                          onChangeText={(value) =>
-                            setSetsDraft((current) =>
-                              current.map((currentSet, currentIndex) =>
-                                currentIndex === index ? value : currentSet,
-                              ),
-                            )
-                          }
-                          placeholder="—"
-                          placeholderTextColor={COLORS.textMuted}
-                          returnKeyType="done"
-                          style={styles.repInput}
-                          value={set}
-                        />
-                      </View>
-                    ))}
-                    <Pressable
-                      accessibilityLabel="Add another set"
-                      onPress={() => setSetsDraft((current) => [...current, ''])}
-                      style={styles.addSetButton}>
-                      <Plus color={COLORS.green} size={16} />
-                    </Pressable>
+              {(dialog?.type === 'add-exercise' || dialog?.type === 'edit-exercise') && (
+                <>
+                  <View style={styles.formField}>
+                    <Text style={styles.formLabel}>Exercise name</Text>
+                    <TextInput
+                      autoFocus={dialog.type === 'add-exercise'}
+                      onChangeText={setNameDraft}
+                      placeholder="Exercise name"
+                      placeholderTextColor={COLORS.textMuted}
+                      returnKeyType="next"
+                      style={styles.input}
+                      value={nameDraft}
+                    />
                   </View>
-                </View>
-                <View style={styles.formField}>
-                  <Text style={styles.formLabel}>Note</Text>
-                  <TextInput
-                    onChangeText={setNoteDraft}
-                    placeholder="Optional"
-                    placeholderTextColor={COLORS.textMuted}
-                    style={styles.input}
-                    value={noteDraft}
-                  />
-                </View>
-              </>
-            )}
+                  <View style={styles.formField}>
+                    <Text style={styles.formLabel}>Note</Text>
+                    <TextInput
+                      onChangeText={setNoteDraft}
+                      onFocus={() => {
+                        setTimeout(() => {
+                          editorScrollRef.current?.scrollToEnd({ animated: true });
+                        }, 200);
+                      }}
+                      placeholder="Optional"
+                      placeholderTextColor={COLORS.textMuted}
+                      style={styles.input}
+                      value={noteDraft}
+                    />
+                  </View>
+                  <View style={styles.formField}>
+                    <Text style={styles.formLabel}>
+                      Weight (kg){dialog.type === 'edit-exercise' ? ' · read only' : ''}
+                    </Text>
+                    <TextInput
+                      editable={dialog.type !== 'edit-exercise'}
+                      keyboardType="decimal-pad"
+                      onChangeText={setWeightDraft}
+                      placeholder="Optional"
+                      placeholderTextColor={COLORS.textMuted}
+                      style={[
+                        styles.input,
+                        dialog.type === 'edit-exercise' && styles.readOnlyInput,
+                      ]}
+                      value={weightDraft}
+                    />
+                  </View>
+                  <View style={styles.formField}>
+                    <Text style={styles.formLabel}>Reps for each set</Text>
+                    <View style={styles.repsInputRow}>
+                      {setsDraft.map((set, index) => (
+                        <View key={`rep-${index}`} style={styles.repInputGroup}>
+                          {index > 0 && <Text style={styles.repComma}>,</Text>}
+                          <TextInput
+                            accessibilityLabel={`Repetitions for set ${index + 1}`}
+                            autoFocus={
+                              dialog.type === 'edit-exercise' && index === focusedSetIndex
+                            }
+                            keyboardType="number-pad"
+                            maxLength={3}
+                            onChangeText={(value) =>
+                              setSetsDraft((current) =>
+                                current.map((currentSet, currentIndex) =>
+                                  currentIndex === index ? value : currentSet,
+                                ),
+                              )
+                            }
+                            placeholder="—"
+                            placeholderTextColor={COLORS.textMuted}
+                            returnKeyType="done"
+                            style={styles.repInput}
+                            value={set}
+                          />
+                        </View>
+                      ))}
+                      <Pressable
+                        accessibilityLabel="Add another set"
+                        onPress={() => setSetsDraft((current) => [...current, ''])}
+                        style={styles.addSetButton}>
+                        <Plus color={COLORS.green} size={16} />
+                      </Pressable>
+                    </View>
+                  </View>
+                </>
+              )}
 
-            {isDeleteDialog && (
-              <Text style={styles.deleteDescription}>
-                This will remove it from your saved workout.
-              </Text>
-            )}
+              {isDeleteDialog && (
+                <Text style={styles.deleteDescription}>
+                  This will remove it from your saved workout.
+                </Text>
+              )}
 
-            {!!dialogError && <Text style={styles.dialogError}>{dialogError}</Text>}
+              {!!dialogError && <Text style={styles.dialogError}>{dialogError}</Text>}
+            </ScrollView>
 
             <View style={styles.dialogActions}>
               {dialog?.type !== 'edit-exercise' && (
@@ -838,11 +883,13 @@ type DraggableExerciseCardProps = {
   exerciseIndex: number;
   groupId: string;
   groupIndex: number;
+  isMarked: boolean;
   layoutCenters: number[];
   onDelete: () => void;
   onEdit: (setIndex?: number) => void;
   onLayout: (layout: ExerciseLayout) => void;
   onReorder: (groupId: string, exerciseId: string, toIndex: number) => void;
+  onToggleMark: () => void;
   onWeightChange: (direction: 1 | -1) => void;
   weightSuggestion: WeightSuggestion | null;
   weightStep: number;
@@ -856,11 +903,13 @@ function DraggableExerciseCard({
   exerciseIndex,
   groupId,
   groupIndex,
+  isMarked,
   layoutCenters,
   onDelete,
   onEdit,
   onLayout,
   onReorder,
+  onToggleMark,
   onWeightChange,
   weightSuggestion,
   weightStep,
@@ -908,6 +957,8 @@ function DraggableExerciseCard({
       borderColor: withTiming(
         isActive
           ? 'rgba(239, 68, 68, 0.75)'
+          : isMarked
+            ? COLORS.green
           : showWeightSuggestion
             ? COLORS.warningBorder
             : 'transparent',
@@ -1027,6 +1078,22 @@ function DraggableExerciseCard({
               <Plus color="#FFFFFF" size={16} strokeWidth={2.5} />
             </Pressable>
           </View>
+          <Pressable
+            accessibilityLabel={`${isMarked ? 'Unmark' : 'Mark'} ${exercise.name}`}
+            accessibilityRole="button"
+            accessibilityState={{ selected: isMarked }}
+            onPress={onToggleMark}
+            style={({ pressed }) => [
+              styles.exerciseMarkButton,
+              pressed && styles.pressed,
+            ]}>
+            <MapPin
+              color={isMarked ? COLORS.green : COLORS.textMuted}
+              fill={isMarked ? 'rgba(121, 201, 154, 0.16)' : 'transparent'}
+              size={16}
+              strokeWidth={2}
+            />
+          </Pressable>
           <Pressable
             accessibilityLabel={`Delete ${exercise.name}`}
             hitSlop={8}
@@ -1177,6 +1244,12 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  exerciseMarkButton: {
+    width: 24,
+    height: 28,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   setsBlock: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1306,11 +1379,19 @@ const styles = StyleSheet.create({
     alignSelf: 'center',
     width: '100%',
     maxWidth: 460,
+    maxHeight: '90%',
+    flexShrink: 1,
     backgroundColor: COLORS.surface,
     borderColor: COLORS.border,
     borderWidth: 1,
     borderRadius: 18,
     padding: 18,
+  },
+  dialogScroll: {
+    flexShrink: 1,
+  },
+  dialogScrollContent: {
+    flexGrow: 1,
   },
   dialogHeader: {
     flexDirection: 'row',

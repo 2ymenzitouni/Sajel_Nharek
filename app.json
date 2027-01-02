@@ -2,7 +2,7 @@
   "expo": {
     "name": "Sajel Nharek",
     "slug": "Sajel_Nharek",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "sajelnharek",
@@ -17,6 +17,7 @@
         "backgroundImage": "./assets/images/android-icon-background.png",
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
       },
+      "permissions": ["SCHEDULE_EXACT_ALARM"],
       "predictiveBackGestureEnabled": false,
       "package": "com.aymen.sajelnharek"
     },
@@ -30,6 +31,12 @@
         "expo-splash-screen",
         {
           "backgroundColor": "#08090B"
+        }
+      ],
+      [
+        "expo-notifications",
+        {
+          "sounds": ["./assets/sounds/day_reminder.wav"]
         }
       ]
     ],
