@@ -3,6 +3,7 @@ import { ChevronLeft, ChevronRight, Lightbulb, X } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Image,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -414,6 +415,8 @@ function CalendarGrid({
                 const key = dateKey(year, month, day);
                 const status = calendarData.statuses[key];
                 const hasNote = Boolean(calendarData.notes[key]);
+                const statusDescription =
+                  status === 'completed' ? 'prayer completed' : status ?? 'empty';
                 const isToday =
                   year === today.getFullYear() &&
                   month === today.getMonth() &&
@@ -436,8 +439,11 @@ function CalendarGrid({
                     <View
                       accessible
                       accessibilityRole="button"
-                      accessibilityLabel={`${MONTHS[month]} ${day}, ${year}${status ? `, ${status}` : ', empty'}${hasNote ? ', has a note' : ''}`}
-                      style={[styles.dayCell, hasNote && styles.dayCellWithNote]}>
+                      accessibilityLabel={`${MONTHS[month]} ${day}, ${year}, ${statusDescription}${hasNote ? ', has a note' : ''}`}
+                      style={[
+                        styles.dayCell,
+                        (hasNote || status === 'completed') && styles.dayCellWithMarker,
+                      ]}>
                       <View
                         style={[
                           styles.dayNumberWrap,
@@ -445,12 +451,25 @@ function CalendarGrid({
                           status === 'completed' && styles.completedDayWrap,
                           status === 'failed' && styles.failedDayWrap,
                         ]}>
-                        {hasNote && (
-                          <View style={styles.dayNoteMarker}>
-                            <View style={[styles.dayNoteRay, styles.dayNoteRayTop]} />
-                            <View style={[styles.dayNoteRay, styles.dayNoteRayLeft]} />
-                            <View style={[styles.dayNoteRay, styles.dayNoteRayRight]} />
-                            <Lightbulb color="#FFE59A" fill="#F4C95D" size={16} />
+                        {(hasNote || status === 'completed') && (
+                          <View pointerEvents="none" style={styles.dayMarkers}>
+                            {status === 'completed' && (
+                              <View style={styles.dayMarker}>
+                                <Image
+                                  source={require('../../assets/images/prayer-completed.png')}
+                                  resizeMode="contain"
+                                  style={styles.prayerMarkerImage}
+                                />
+                              </View>
+                            )}
+                            {hasNote && (
+                              <View style={styles.dayMarker}>
+                                <View style={[styles.dayNoteRay, styles.dayNoteRayTop]} />
+                                <View style={[styles.dayNoteRay, styles.dayNoteRayLeft]} />
+                                <View style={[styles.dayNoteRay, styles.dayNoteRayRight]} />
+                                <Lightbulb color="#FFE59A" fill="#F4C95D" size={15} />
+                              </View>
+                            )}
                           </View>
                         )}
                         <Text
@@ -634,7 +653,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  dayCellWithNote: {
+  dayCellWithMarker: {
     zIndex: 1,
     elevation: 1,
   },
@@ -676,15 +695,22 @@ const styles = StyleSheet.create({
   todayNumber: {
     color: COLORS.accent,
   },
-  dayNoteMarker: {
+  dayMarkers: {
     position: 'absolute',
-    top: -10,
-    right: -10,
-    width: 28,
-    height: 28,
+    top: -14,
+    right: -8,
+    flexDirection: 'row',
+    zIndex: 3,
+  },
+  dayMarker: {
+    width: 24,
+    height: 24,
     alignItems: 'center',
     justifyContent: 'center',
-    zIndex: 3,
+  },
+  prayerMarkerImage: {
+    width: 20,
+    height: 20,
   },
   dayNoteRay: {
     position: 'absolute',
@@ -695,16 +721,16 @@ const styles = StyleSheet.create({
   },
   dayNoteRayTop: {
     top: 0,
-    left: 13,
+    left: 11,
   },
   dayNoteRayLeft: {
     top: 3,
-    left: 4,
+    left: 3,
     transform: [{ rotate: '-45deg' }],
   },
   dayNoteRayRight: {
     top: 3,
-    right: 4,
+    right: 3,
     transform: [{ rotate: '45deg' }],
   },
   completedSwatch: {
